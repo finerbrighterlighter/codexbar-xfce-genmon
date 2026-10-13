@@ -173,6 +173,8 @@ Top models   claude-sonnet-5 ~$9.80
 mode: combined
 ```
 
+The last line (`mode: combined`) is the footer, shown dimmed and in italics; it is always last, below any error rows.
+
 Some rows appear only when the API returns data for them: `Key cap` (OpenRouter, the only OpenRouter row with a bar), `Review` (Codex code review), and `Opus (7d)` / `Sonnet (7d)` / `Extra` (Claude). When data is served from cache because of an error or backoff, a `… Data Age` row says how old it is and when the next retry is.
 
 ### Popup
