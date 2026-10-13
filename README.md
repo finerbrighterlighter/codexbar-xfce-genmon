@@ -86,7 +86,8 @@ Real API dollars for a pay-as-you-go Anthropic Console org (not the Claude subsc
    4. `~/Sandbox/usage_dashboard/config/anthropic_admin.conf` (shared with the usage dashboard)
 2. Optional prices file for today's estimate: `$CODEXBAR_XFCE_PRICES_FILE`, default `~/Sandbox/usage_dashboard/config/prices.json` (its `claude` table, USD per 1M tokens: `input`, `output`, `cache_read`, `cache_write_5m`, `cache_write_1h`; a trailing `-YYYYMMDD` on the model id is ignored). Without the file everything works except today's estimate, which shows as `?`.
 3. Optional monthly budget: `CODEXBAR_XFCE_ANTHROPIC_BUDGET=50` (USD).
-4. Check: `./codexbar-xfce-genmon --popup --model=anthropic_api`
+4. Optional prepaid balance: Anthropic has no API for it, so genmon takes it from the usage dashboard (`$CODEXBAR_XFCE_DASHBOARD_URL`, default `http://127.0.0.1:8084`, `GET /api/api_spend`, 2 s timeout, cached 5 min), which reads it from the Console. When known, the panel shows `API $160 left` instead of month spend, the tooltip adds `Left` and `Expires` rows, a notification fires once when credit expires within 7 days, and once a day below `CODEXBAR_XFCE_ANTHROPIC_MIN_BALANCE` (default `5`). Dashboard down → balance rows are omitted; nothing else changes.
+5. Check: `./codexbar-xfce-genmon --popup --model=anthropic_api`
 
 All dates are **UTC days** (Anthropic bills in UTC). Closed days come from `GET /v1/organizations/cost_report` (real billed dollars; skipped on the 1st of the month, when no day has closed yet) and today from `GET /v1/organizations/usage_report/messages` (tokens × list prices, so an **estimate**, marked `~`). Each refresh makes those two calls, then the result is cached for 5 min. Only per-day totals, per-model sums and the estimate are cached: no key ids, key names or raw responses.
 

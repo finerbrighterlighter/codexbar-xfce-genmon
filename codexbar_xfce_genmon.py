@@ -153,6 +153,11 @@ ANTHROPIC_CACHE_FILE = Path.home() / ".cache" / "codexbar-xfce-genmon" / "anthro
 ANTHROPIC_LOCK_FILE  = Path.home() / ".cache" / "codexbar-xfce-genmon" / ".anthropic_api_fetch.lock"
 ANTHROPIC_PAGE_LIMIT = 31       # buckets per page (1d buckets: one month)
 ANTHROPIC_MAX_PAGES  = 20       # safety cap on pagination loops
+# Prepaid balance has no public API; the usage dashboard reads it from the Console
+# and genmon takes it from there (one cookie reader, in one place).
+DASHBOARD_URL = os.environ.get("CODEXBAR_XFCE_DASHBOARD_URL", "http://127.0.0.1:8084").rstrip("/")
+ANTHROPIC_BALANCE_CACHE = Path.home() / ".cache" / "codexbar-xfce-genmon" / "anthropic_balance.json"
+ANTHROPIC_EXPIRY_WARN_DAYS = 7
 
 
 def env_float(name: str, default: float | None) -> float | None:
@@ -161,6 +166,9 @@ def env_float(name: str, default: float | None) -> float | None:
         return float(raw) if raw not in (None, "") else default
     except ValueError:
         return default
+
+
+ANTHROPIC_MIN_BALANCE = env_float("CODEXBAR_XFCE_ANTHROPIC_MIN_BALANCE", 5.0)
 
 
 OPENROUTER_MIN_BALANCE = env_float("CODEXBAR_XFCE_OPENROUTER_MIN_BALANCE", 2.0)
@@ -1512,6 +1520,16 @@ def balance_class(balance: float | None) -> str:
     return "low"
 
 
+def anthropic_balance_class(balance: float | None, days_to_expiry: float | None) -> str:
+    if balance is None:
+        return "low"
+    if balance < ANTHROPIC_MIN_BALANCE:
+        return "high"
+    if balance > 0 and days_to_expiry is not None and days_to_expiry <= 3:
+        return "mid"
+    return "low"
+
+
 def runway_class(runway_days: float | None) -> str:
     if runway_days is None:
         return "low"
@@ -1856,6 +1874,29 @@ def fetch_anthropic_usage() -> tuple[dict, int]:
             raise RuntimeError(f"Anthropic API request failed: {f'HTTP {status}' if status else type(exc).__name__}") from exc
 
 
+def fetch_anthropic_balance() -> dict | None:
+    """Prepaid balance from the usage dashboard (2 s timeout, cached CACHE_TTL); None when unknown."""
+    try:
+        cached = fresh_cache(ANTHROPIC_BALANCE_CACHE)
+    except (OSError, ValueError):
+        cached = None
+    if cached is not None:
+        return cached or None
+    try:
+        data = http_json(f"{DASHBOARD_URL}/api/api_spend?days=1", timeout=2)
+        bal = {"balance": data.get("balance"), "currency": data.get("balance_currency"),
+               "expires_at": data.get("balance_expires_at")}
+        if _money(bal["balance"]) is None:
+            bal = {}
+    except Exception:
+        bal = {}
+    try:
+        atomic_write_json(ANTHROPIC_BALANCE_CACHE, bal)   # {} caches "unknown" too: no 2 s wait every refresh
+    except OSError:
+        pass
+    return bal or None
+
+
 def parse_anthropic_api(raw: dict, now: float | None = None) -> dict:
     """Normalise cached Anthropic spend into display fields (shared definitions:
     closed days are real dollars, today_est is a list-price estimate)."""
@@ -1884,6 +1925,13 @@ def parse_anthropic_api(raw: dict, now: float | None = None) -> dict:
     budget = anthropic_budget()
     budget_pct = mtd / budget * 100 if budget else None
 
+    bal = raw.get("balance") if isinstance(raw.get("balance"), dict) else {}
+    balance = _money(bal.get("balance"))
+    expires_at = bal.get("expires_at") if isinstance(bal.get("expires_at"), (int, float)) else None
+    days_to_expiry = (expires_at - now) / 86400 if balance is not None and expires_at else None
+    expiring = bool(balance and balance > 0 and days_to_expiry is not None
+                    and days_to_expiry <= ANTHROPIC_EXPIRY_WARN_DAYS)
+
     by_model: dict[str, float] = {}
     for model, usd in ((raw.get("models_closed") or {}) if same_month else {}).items():
         by_model[model] = by_model.get(model, 0.0) + (_money(usd) or 0.0)
@@ -1907,11 +1955,20 @@ def parse_anthropic_api(raw: dict, now: float | None = None) -> dict:
         "top_models":   top_models,
         "reset_at":     _next_utc_reset("monthly", now),
         "max_used":     min(100, int(budget_pct)) if budget_pct is not None else 0,
-        "status_class": status_class_for_pct(int(budget_pct)) if budget_pct is not None else "low",
+        "balance":      balance,
+        "expires_at":   int(expires_at) if expires_at else None,
+        "days_to_expiry": days_to_expiry,
+        "expiring":     expiring,
+        "status_class": worst_class(
+            status_class_for_pct(int(budget_pct)) if budget_pct is not None else "low",
+            anthropic_balance_class(balance, days_to_expiry)),
     }
 
 
 def anthropic_spend_text(f: dict) -> str:
+    bal = f.get("balance")
+    if bal is not None:
+        return (f"${bal:.0f}" if bal >= 100 else money_text(bal)) + " left"
     return ("~" if f["est"] else "") + money_text(f["mtd"])
 
 
@@ -1928,7 +1985,13 @@ def anthropic_detail_rows(f: dict) -> list[tuple[str, int | None, str]]:
     if f["unpriced"]:
         today += " · unpriced model"
     projected = "-" if f["projected"] is None else tilde + money_text(f["projected"])
-    rows: list[tuple[str, int | None, str]] = [
+    rows: list[tuple[str, int | None, str]] = []
+    if f.get("balance") is not None:
+        rows.append(("Left", None, money_text(f["balance"])))
+        if f.get("expires_at"):
+            day = datetime.fromtimestamp(f["expires_at"], tz=timezone.utc).strftime("%b %-d")
+            rows.append(("Expires", None, f"{day} · {max(0, int(f['days_to_expiry']))} d"))
+    rows += [
         ("Today (est)", None, today),
         ("Yesterday",   None, money_text(f["yesterday"])),
         ("Month",       None, tilde + money_text(f["mtd"])),
@@ -2382,9 +2445,10 @@ def gauge_segments(
     elif errors.get("OR"):
         segs.append({"label": "OR", "error": True})
     if api is not None:
-        busy = (api["est"] or api["yesterday"] > 0
+        busy = (api["est"] or api["yesterday"] > 0 or api.get("expiring")
                 or (api["budget_pct"] is not None and api["budget_pct"] >= SHOW_AT_PCT))
-        add("API", [], anthropic_spend_text(api), api["status_class"], busy, "API month")
+        add("API", [], anthropic_spend_text(api), api["status_class"], busy,
+            "API credit" if api.get("balance") is not None else "API month")
     elif errors.get("API"):
         segs.append({"label": "API", "error": True})
     return segs
@@ -2581,6 +2645,27 @@ def alert_windows(cx: dict | None, cl: dict | None, cp: dict | None, orr: dict |
             })
     if api is not None and api["budget_pct"] is not None:
         add("Anthropic API", "budget", int(api["budget_pct"]), api["reset_at"], countdown(api["reset_at"]))
+    if api is not None and api.get("balance") is not None:
+        bal = api["balance"]
+        if api.get("expiring"):
+            day = datetime.fromtimestamp(api["expires_at"], tz=timezone.utc).strftime("%b %-d")
+            rows.append({
+                "provider": "Anthropic API", "window": "credit-expiry", "used": 100,
+                "reset_at": api["expires_at"],                       # once per expiry date
+                "reset": "", "thresholds": [100],
+                "title": "Anthropic API credit expiring",
+                "body": f"Anthropic API credit {money_text(bal)} expires {day}",
+                "urgency": "normal",
+            })
+        if bal < ANTHROPIC_MIN_BALANCE:
+            rows.append({
+                "provider": "Anthropic API", "window": "balance", "used": 100,
+                "reset_at": _next_utc_reset("daily", time.time()),   # once per day
+                "reset": "", "thresholds": [100],
+                "title": "Anthropic API credit low",
+                "body": f"Anthropic API credit {money_text(bal)} (below {money_text(ANTHROPIC_MIN_BALANCE)})",
+                "urgency": "critical" if bal < 1 else "normal",
+            })
     return rows
 
 
@@ -2923,6 +3008,8 @@ def main() -> None:
             anthropic_usage_data, anthropic_stale = fetch_anthropic_usage()
         except Exception as exc:
             anthropic_error = str(exc)
+        if anthropic_usage_data is not None:
+            anthropic_usage_data = {**anthropic_usage_data, "balance": fetch_anthropic_balance()}
 
     _cx = _cl = _cp = _or = _api = None
     try:
