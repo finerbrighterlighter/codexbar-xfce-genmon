@@ -58,7 +58,6 @@ OPENROUTER_CONF_FILE   = _OPENROUTER_CONF_REPO if _OPENROUTER_CONF_REPO.exists()
 OPENROUTER_CONF_EXISTS = OPENROUTER_CONF_FILE.exists()
 
 
-
 def anthropic_conf_candidates() -> list[Path]:
     """Admin-key conf lookup order: env override, repo dir, ~/.config, usage_dashboard."""
     paths: list[Path] = []
@@ -2691,10 +2690,13 @@ def format_message(
     openrouter_stale: int = 0,
     anthropic_usage: dict | None = None,
     anthropic_stale: int = 0,
+    error_rows: list[tuple[str, str]] | None = None,
 ) -> tuple[str, str, str, str, str, str]:
     """
     Return (text, tooltip, icon, color, resolved_mode_for_click, title).
     resolved_mode is the actual mode string used (after resolving 'rotate').
+    error_rows are (label, message) pairs shown after the source sections; the
+    mode footer always stays the last tooltip line.
     """
     resolved_mode = pick_rotate_mode() if MODE == "rotate" else MODE
     backoffs = backoffs or {}
@@ -2833,6 +2835,9 @@ def format_message(
         if anthropic_stale > 0:
             tooltip_parts.append(tooltip_line("API Data Age", data_age_text(anthropic_stale, backoffs.get("anthropic_api"), now), COLOR_MAP["high"]))
 
+    for label, message in error_rows or []:
+        tooltip_parts.append(tooltip_line(label, message, COLOR_MAP["critical"]))
+
     footer = f"mode: {resolved_mode}"
     if MODE == "rotate":
         footer += f" · rotate {ROTATE_SECONDS}s"
@@ -2947,6 +2952,13 @@ def main() -> None:
         activity = {}
 
     try:
+        error_rows = [(label, err) for label, err in (
+            ("Codex Error", codex_error),
+            ("Claude Error", claude_error),
+            ("Copilot Error", copilot_error),
+            ("OpenRouter Error", openrouter_error),
+            ("Anthropic API Error", anthropic_error),
+        ) if err]
         text, tooltip, icon, color, resolved_mode_for_click, title = format_message(
             codex_usage_data, codex_plan, codex_stale,
             claude_usage_data, claude_stale,
@@ -2954,32 +2966,28 @@ def main() -> None:
             {p: load_backoff(p) for p in ("codex", "claude", "copilot", "openrouter", "anthropic_api")},
             openrouter_usage_data, openrouter_stale,
             anthropic_usage_data, anthropic_stale,
+            error_rows=error_rows,
         )
-        # Append any per-source errors to the tooltip
+        # Error rows are already in the tooltip; flag failed sources in the panel text
         if codex_error:
-            tooltip += f"\n{tooltip_line('Codex Error', codex_error, COLOR_MAP['critical'])}"
             if codex_usage_data is None:
                 text = text.replace("[CX]", "[CX!]") if "[CX]" in text else text
         if claude_error:
-            tooltip += f"\n{tooltip_line('Claude Error', claude_error, COLOR_MAP['critical'])}"
             if claude_usage_data is None:
                 text = text.replace("[CL]", "[CL!]") if "[CL]" in text else text
         if copilot_error:
-            tooltip += f"\n{tooltip_line('Copilot Error', copilot_error, COLOR_MAP['critical'])}"
             if copilot_usage_data is None:
                 if "[CP]" in text:
                     text = text.replace("[CP]", "[CP!]")
                 elif COPILOT_EXPLICIT and "[CP]" not in text:
                     text = "[CP!] " + text if text != "N/A" else "[CP!]"
         if openrouter_error:
-            tooltip += f"\n{tooltip_line('OpenRouter Error', openrouter_error, COLOR_MAP['critical'])}"
             if openrouter_usage_data is None:
                 if "[OR]" in text:
                     text = text.replace("[OR]", "[OR!]")
                 elif resolved_mode_for_click == "combined":
                     text = "OR!" if text == "N/A" else f"{text} · OR!"
         if anthropic_error:
-            tooltip += f"\n{tooltip_line('Anthropic API Error', anthropic_error, COLOR_MAP['critical'])}"
             if anthropic_usage_data is None:
                 if "[API]" in text:
                     text = text.replace("[API]", "[API!]")

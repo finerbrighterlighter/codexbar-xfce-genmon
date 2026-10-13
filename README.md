@@ -169,7 +169,8 @@ Projected    ~$29.60
 Budget       ██░░░░░░░░  ~$12.34 / $50 · 25%
 Top models   claude-sonnet-5 ~$9.80
              claude-opus-5 $2.54
-Mode         combined
+
+mode: combined
 ```
 
 Some rows appear only when the API returns data for them: `Key cap` (OpenRouter, the only OpenRouter row with a bar), `Review` (Codex code review), and `Opus (7d)` / `Sonnet (7d)` / `Extra` (Claude). When data is served from cache because of an error or backoff, a `… Data Age` row says how old it is and when the next retry is.
@@ -181,25 +182,25 @@ Clicking the panel runs `codexbar-xfce-genmon popup <mode>`. Without a terminal 
 ```
 Codex
 ────────────────────────────────────────────────────────
-  30-day      ██░░│░░░░░░░░░░░░░░░   12% used  ·  21% elapsed · resets 23d 16h · ↓ lasts
-  Credits     local 0  ·  cloud 0
+  30-day       ██░░│░░░░░░░░░░░░░░░   12% used  ·  21% elapsed · resets 23d 16h · ↓ lasts
+  Credits      local 0  ·  cloud 0
 
 Claude
 ────────────────────────────────────────────────────────
-  5-hour      █│░░░░░░░░░░░░░░░░░░    4% used  ·   8% elapsed · resets 4h 35m · → lasts
-  7-day       ███████████████░░░│░   77% used  ·  92% elapsed · resets 13h 25m · ↓ lasts
-  Fable (7d)  ██████████████████│█  FULL       ·  92% elapsed · resets 13h 25m
+  5-hour       █│░░░░░░░░░░░░░░░░░░    4% used  ·   8% elapsed · resets 4h 35m · → lasts
+  7-day        ███████████████░░░│░   77% used  ·  92% elapsed · resets 13h 25m · ↓ lasts
+  Fable (7d)   ██████████████████│█  FULL       ·  92% elapsed · resets 13h 25m
 
 GitHub Copilot
 ────────────────────────────────────────────────────────
-  Monthly     █│░░░░░░░░░░░░░░░░░░    7% used  ·   8% elapsed · resets 28d · → lasts
+  Monthly      █│░░░░░░░░░░░░░░░░░░    7% used  ·   8% elapsed · resets 28d · → lasts
 
 OpenRouter
 ────────────────────────────────────────────────────────
-  Balance     $7.77 left · ~321 days at $0.02/day (month avg)
-  Bought      spent $17.23 of $25.00 bought
-  Spend       today $0.00 · week $0.20 · month $0.02
-  Free reqs   0/1000 today
+  Balance      $7.77 left · ~321 days at $0.02/day (month avg)
+  Bought       spent $17.23 of $25.00 bought
+  Spend        today $0.00 · week $0.20 · month $0.02
+  Free reqs    0/1000 today
 
 Anthropic API
 ────────────────────────────────────────────────────────
