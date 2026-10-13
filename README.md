@@ -229,6 +229,7 @@ How to read a row: the bar fills to **used**, and `│` marks **elapsed** time i
 | `CODEXBAR_XFCE_SHOW_AT_PCT` | `80` | A source with any window at or above this % used is always shown in the gauge |
 | `CODEXBAR_XFCE_ICON_CLICK` / `CODEXBAR_XFCE_TEXT_CLICK` | popup command | Command to run on icon / text click |
 | `CODEXBAR_XFCE_COLOR_LOW` / `_MID` / `_HIGH` / `_CRITICAL` | `#98c379` / `#e5c07b` / `#d19a66` / `#e06c75` | Status colors |
+| `CODEXBAR_XFCE_COLOR_MUTED` | `#7f848e` | Dimmed color for the tooltip footer (mode / rotate interval) |
 | `CODEXBAR_XFCE_COPILOT_TOKEN` | from `copilot.conf` | Overrides the GitHub token |
 | `CODEXBAR_XFCE_COPILOT_QUOTA` | `1500` | Fallback quota, used only when Copilot's own quota endpoint is unavailable |
 | `CODEXBAR_XFCE_OPENROUTER_MIN_BALANCE` | `2` | USD balance below which `OR` turns orange and is always shown in the gauge. **Setting it explicitly** also enables a once-a-day low-balance alert |

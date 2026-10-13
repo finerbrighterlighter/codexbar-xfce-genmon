@@ -243,6 +243,7 @@ COLOR_MAP = {
     "mid":      os.environ.get("CODEXBAR_XFCE_COLOR_MID",      "#e5c07b"),
     "high":     os.environ.get("CODEXBAR_XFCE_COLOR_HIGH",     "#d19a66"),
     "critical": os.environ.get("CODEXBAR_XFCE_COLOR_CRITICAL", "#e06c75"),
+    "muted":    os.environ.get("CODEXBAR_XFCE_COLOR_MUTED",    "#7f848e"),
 }
 
 ICON_MAP = {
@@ -2832,9 +2833,12 @@ def format_message(
         if anthropic_stale > 0:
             tooltip_parts.append(tooltip_line("API Data Age", data_age_text(anthropic_stale, backoffs.get("anthropic_api"), now), COLOR_MAP["high"]))
 
-    tooltip_parts.append(tooltip_line("Mode", resolved_mode, color))
+    footer = f"mode: {resolved_mode}"
     if MODE == "rotate":
-        tooltip_parts.append(tooltip_line("Rotate Every", f"{ROTATE_SECONDS}s", color))
+        footer += f" · rotate {ROTATE_SECONDS}s"
+    if tooltip_parts:
+        tooltip_parts.append("")   # blank separator line
+    tooltip_parts.append(f'<span foreground="{html.escape(COLOR_MAP["muted"])}"><i>{html.escape(footer)}</i></span>')
 
     title_parts = []
     if cx is not None:
