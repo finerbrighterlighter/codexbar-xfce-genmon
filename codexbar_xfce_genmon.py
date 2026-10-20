@@ -188,6 +188,8 @@ REVIEW_WINDOW = WEEKLY_WINDOW   # fallback for code-review window
 CODEX_CACHE_DIR = Path.home() / ".cache" / "codexbar-xfce-genmon"
 CODEX_CACHE_FILE = CODEX_CACHE_DIR / "usage.json"
 CODEX_LOCK_FILE = CODEX_CACHE_DIR / ".fetch.lock"
+CODEX_INACTIVE_FILE = CODEX_CACHE_DIR / "codex_inactive.json"
+INACTIVE_RECHECK = 86400    # unsubscribed source: hidden, rechecked daily to notice a resubscription
 
 CLAUDE_CACHE_DIR = Path.home() / ".cache" / "codexbar-xfce-genmon"
 CLAUDE_CACHE_FILE = CLAUDE_CACHE_DIR / "claude_usage.json"
@@ -908,10 +910,38 @@ def plan_from_id_token(id_token: str) -> str:
 # ===========================================================================
 
 
+class ProviderInactive(Exception):
+    """Subscription ended: the source is hidden, not shown as an error."""
+
+
+def codex_inactive(now: float) -> bool:
+    try:
+        return now < float(read_json(CODEX_INACTIVE_FILE).get("recheck_at") or 0)
+    except Exception:
+        return False
+
+
+def mark_codex_inactive(reason: str) -> ProviderInactive:
+    now = int(time.time())
+    try:
+        atomic_write_json(CODEX_INACTIVE_FILE, {"since": now, "recheck_at": now + INACTIVE_RECHECK, "reason": reason})
+    except OSError:
+        pass
+    clear_backoff("codex")
+    return ProviderInactive(reason)
+
+
+def codex_has_windows(usage: dict) -> bool:
+    rl = usage.get("rate_limit") if isinstance(usage, dict) else None
+    return isinstance(rl, dict) and bool(rl.get("primary_window") or rl.get("secondary_window"))
+
+
 def fetch_codex_usage() -> tuple[dict, str, int]:
     """Return (usage_dict, plan_str, stale_age_seconds)."""
     if not CODEX_CREDS_PATH.exists():
         raise RuntimeError("No Codex credentials. Run: codex login")
+    if codex_inactive(time.time()):
+        raise ProviderInactive("Codex not subscribed")
     creds = read_json(CODEX_CREDS_PATH)
 
     cached = fresh_cache(CODEX_CACHE_FILE)
@@ -960,14 +990,20 @@ def fetch_codex_usage() -> tuple[dict, str, int]:
 
         try:
             usage = http_json(CODEX_API_URL, headers=headers, timeout=10)
-            if "rate_limit" not in usage:
-                raise RuntimeError("Codex usage response missing rate_limit")
+            if not codex_has_windows(usage):
+                raise mark_codex_inactive(f"no usage windows (plan {usage.get('plan_type')})")
             atomic_write_json(CODEX_CACHE_FILE, usage)
+            CODEX_INACTIVE_FILE.unlink(missing_ok=True)
             clear_backoff("codex")
             api_plan = usage.get("plan_type")
             plan = str(api_plan).capitalize() if api_plan else plan_from_id_token(tokens.get("id_token", ""))
             return usage, plan, 0
+        except ProviderInactive:
+            raise
         except Exception as exc:
+            # An unexpired token refused: subscription ended or login revoked
+            if http_error_info(exc)[0] in (401, 403):
+                raise mark_codex_inactive(f"usage refused ({exc})") from exc
             record_backoff("codex", exc)
             result = stale_cache(CODEX_CACHE_FILE)
             if result:
@@ -2975,6 +3011,8 @@ def main() -> None:
     if SHOW_CODEX:
         try:
             codex_usage_data, codex_plan, codex_stale = fetch_codex_usage()
+        except ProviderInactive:
+            pass
         except Exception as exc:
             codex_error = str(exc)
 

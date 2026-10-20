@@ -252,8 +252,10 @@ All state lives in `~/.cache/codexbar-xfce-genmon/`:
 | `usage.json`, `claude_usage.json`, `copilot_usage.json`, `openrouter_usage.json`, `anthropic_api_usage.json` | Last API responses: fresh for 5 min (`CACHE_TTL`, keeps Claude's oauth/usage clear of 429s), then served as stale for up to 7 days |
 | `<provider>_backoff.json` | `{blocked_until, reason, interval}` while a provider is backing off |
 | `alerts.json` | Highest alert threshold already sent for each `provider:window:reset` |
+| `codex_inactive.json` | `{since, recheck_at, reason}` while Codex counts as unsubscribed |
 
 - **Backoff:** after an API error the wait starts at 60 s and doubles up to 1 h. On HTTP 429, a longer `Retry-After` is honored (a shorter one, e.g. `0`, doesn't shorten the wait). No request is sent to that provider while it waits. Plain network outages don't start a backoff, and a successful fetch clears it.
+- **Unsubscribed Codex:** if the usage API refuses a token that has not expired (HTTP 401/403), or answers without any usage window, Codex is hidden from the panel and tooltip with no error. The script asks again once a day (`INACTIVE_RECHECK`), so a new subscription brings Codex back by itself. To check sooner, delete `codex_inactive.json`.
 - **Alerts** (sent only on panel ticks, never from `popup`): for example `Claude 7-day 90% used · resets 13h 48m`, with urgency `critical` at 100%. A missing or failing `notify-send` is ignored.
 
 ## Troubleshooting
