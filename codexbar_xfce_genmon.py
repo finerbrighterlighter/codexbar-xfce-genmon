@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import base64
-import calendar
 import email.utils
 import fcntl
 import html
@@ -57,41 +56,12 @@ _OPENROUTER_CONF_HOME = Path.home() / ".config" / "codexbar-xfce-genmon" / "open
 OPENROUTER_CONF_FILE   = _OPENROUTER_CONF_REPO if _OPENROUTER_CONF_REPO.exists() else _OPENROUTER_CONF_HOME
 OPENROUTER_CONF_EXISTS = OPENROUTER_CONF_FILE.exists()
 
-
-def anthropic_conf_candidates() -> list[Path]:
-    """Admin-key conf lookup order: env override, repo dir, ~/.config, usage_dashboard."""
-    paths: list[Path] = []
-    override = os.environ.get("CODEXBAR_XFCE_ANTHROPIC_ADMIN_CONF", "").strip()
-    if override:
-        paths.append(Path(override).expanduser())
-    paths += [
-        Path(__file__).parent / "anthropic_admin.conf",
-        Path.home() / ".config" / "codexbar-xfce-genmon" / "anthropic_admin.conf",
-        Path.home() / "Sandbox" / "usage_dashboard" / "config" / "anthropic_admin.conf",
-    ]
-    return paths
-
-
-def anthropic_conf_file() -> Path | None:
-    """First existing candidate (existence only — the contents are not read here)."""
-    for path in anthropic_conf_candidates():
-        try:
-            if path.is_file():
-                return path
-        except OSError:
-            continue
-    return None
-
-
-ANTHROPIC_CONF_EXISTS = anthropic_conf_file() is not None
-
 # Resolve which models are actually active
 if _REQUESTED_MODELS:
     SHOW_CODEX      = "codex"      in _REQUESTED_MODELS
     SHOW_CLAUDE     = "claude"     in _REQUESTED_MODELS
     SHOW_COPILOT    = "copilot"    in _REQUESTED_MODELS
     SHOW_OPENROUTER = "openrouter" in _REQUESTED_MODELS
-    SHOW_ANTHROPIC_API = "anthropic_api" in _REQUESTED_MODELS
     # Explicit --model=copilot with no conf → show error state, not silent skip
     COPILOT_EXPLICIT    = SHOW_COPILOT
     OPENROUTER_EXPLICIT = SHOW_OPENROUTER
@@ -101,7 +71,6 @@ else:
     SHOW_CLAUDE     = True
     SHOW_COPILOT    = COPILOT_CONF_EXISTS
     SHOW_OPENROUTER = OPENROUTER_CONF_EXISTS
-    SHOW_ANTHROPIC_API = ANTHROPIC_CONF_EXISTS
     COPILOT_EXPLICIT    = False
     OPENROUTER_EXPLICIT = False
 
@@ -143,22 +112,6 @@ OPENROUTER_CACHE_FILE = Path.home() / ".cache" / "codexbar-xfce-genmon" / "openr
 OPENROUTER_LOCK_FILE  = Path.home() / ".cache" / "codexbar-xfce-genmon" / ".openrouter_fetch.lock"
 OPENROUTER_CRIT_BALANCE = 0.5
 
-# ---------------------------------------------------------------------------
-# Anthropic API (Admin API spend) constants
-# ---------------------------------------------------------------------------
-
-ANTHROPIC_API_BASE   = "https://api.anthropic.com"
-ANTHROPIC_VERSION    = "2023-06-01"
-ANTHROPIC_CACHE_FILE = Path.home() / ".cache" / "codexbar-xfce-genmon" / "anthropic_api_usage.json"
-ANTHROPIC_LOCK_FILE  = Path.home() / ".cache" / "codexbar-xfce-genmon" / ".anthropic_api_fetch.lock"
-ANTHROPIC_PAGE_LIMIT = 31       # buckets per page (1d buckets: one month)
-ANTHROPIC_MAX_PAGES  = 20       # safety cap on pagination loops
-# Prepaid balance has no public API; the usage dashboard reads it from the Console
-# and genmon takes it from there (one cookie reader, in one place).
-DASHBOARD_URL = os.environ.get("CODEXBAR_XFCE_DASHBOARD_URL", "http://127.0.0.1:8084").rstrip("/")
-ANTHROPIC_BALANCE_CACHE = Path.home() / ".cache" / "codexbar-xfce-genmon" / "anthropic_balance.json"
-ANTHROPIC_EXPIRY_WARN_DAYS = 7
-
 
 def env_float(name: str, default: float | None) -> float | None:
     try:
@@ -166,9 +119,6 @@ def env_float(name: str, default: float | None) -> float | None:
         return float(raw) if raw not in (None, "") else default
     except ValueError:
         return default
-
-
-ANTHROPIC_MIN_BALANCE = env_float("CODEXBAR_XFCE_ANTHROPIC_MIN_BALANCE", 5.0)
 
 
 OPENROUTER_MIN_BALANCE = env_float("CODEXBAR_XFCE_OPENROUTER_MIN_BALANCE", 2.0)
@@ -219,9 +169,7 @@ if SHOW_COPILOT:
     _default_rotate += ["copilot:usage"]
 if SHOW_OPENROUTER:
     _default_rotate += ["openrouter:balance"]
-if SHOW_ANTHROPIC_API:
-    _default_rotate += ["anthropic_api:spend"]
-if (SHOW_CODEX or SHOW_CLAUDE or SHOW_COPILOT or SHOW_OPENROUTER or SHOW_ANTHROPIC_API):
+if (SHOW_CODEX or SHOW_CLAUDE or SHOW_COPILOT or SHOW_OPENROUTER):
     _default_rotate += ["combined"]
 elif SHOW_CODEX:
     _default_rotate += ["codex:combined", "codex:credits"]
@@ -272,8 +220,6 @@ ICON_MAP = {
     "copilot:usage":   os.environ.get("CODEXBAR_XFCE_ICON_COPILOT",        "github"),
     # OpenRouter icons
     "openrouter:balance": os.environ.get("CODEXBAR_XFCE_ICON_OPENROUTER",  "wallet"),
-    # Anthropic API icons
-    "anthropic_api:spend": os.environ.get("CODEXBAR_XFCE_ICON_ANTHROPIC_API", "wallet"),
     # Cross-source
     "combined":        os.environ.get("CODEXBAR_XFCE_ICON_BOTH_COMBINED",  "view-dual"),
     "rotate":          os.environ.get("CODEXBAR_XFCE_ICON_ROTATE",         "view-refresh"),
@@ -415,11 +361,10 @@ def _popup_detail(used_pct: int, elapsed_pct: int, reset: str, reset_at: int = 0
     return f"{used_pct:3d}% used  · {elapsed_pct:3d}% elapsed · resets {reset}{suffix}"
 
 
-_POPUP_LABEL_W = 11  # len("Today (est)") — longest popup row label
+_POPUP_LABEL_W = 11  # popup row label column width
 
 
-def build_popup_body(cx: dict | None, cl: dict | None, cp: dict | None = None, orr: dict | None = None,
-                     api: dict | None = None) -> str:
+def build_popup_body(cx: dict | None, cl: dict | None, cp: dict | None = None, orr: dict | None = None) -> str:
     """Build a structured plain-text popup body with progress bars."""
     sep = "─" * 56
     sections: list[str] = []
@@ -472,13 +417,6 @@ def build_popup_body(cx: dict | None, cl: dict | None, cp: dict | None = None, o
             bar = f"{_pbar(pct)}  " if pct is not None else ""
             rows.append(f"  {label:<{_POPUP_LABEL_W}}  {bar}{text}")
         sections.append("OpenRouter\n" + sep + "\n" + "\n".join(rows))
-
-    if api is not None:
-        rows = []
-        for label, pct, text in anthropic_detail_rows(api):
-            bar = f"{_pbar(pct)}  " if pct is not None else ""
-            rows.append(f"  {label:<{_POPUP_LABEL_W}}  {bar}{text}")
-        sections.append("Anthropic API\n" + sep + "\n" + "\n".join(rows))
 
     return "\n" + ("\n\n").join(sections) + "\n" if sections else "No data\n"
 
@@ -1556,15 +1494,6 @@ def balance_class(balance: float | None) -> str:
     return "low"
 
 
-def anthropic_balance_class(balance: float | None, days_to_expiry: float | None) -> str:
-    if balance is None:
-        return "low"
-    if balance < ANTHROPIC_MIN_BALANCE:
-        return "high"
-    if balance > 0 and days_to_expiry is not None and days_to_expiry <= 3:
-        return "mid"
-    return "low"
-
 
 def runway_class(runway_days: float | None) -> str:
     if runway_days is None:
@@ -1683,374 +1612,6 @@ def openrouter_tooltip_lines(f: dict, color: str) -> list[str]:
             lines.append(tooltip_bar_line(label, pct, text, color))
     return lines
 
-
-# ===========================================================================
-# Anthropic API spend — config, fetch, parse, format
-# ===========================================================================
-
-_MODEL_DATE_SUFFIX_RE = re.compile(r"-\d{8}$")
-
-
-def load_anthropic_key() -> str | None:
-    """ANTHROPIC_ADMIN_KEY from the first conf in lookup order that has it. Read-only."""
-    for path in anthropic_conf_candidates():
-        try:
-            if not path.is_file():
-                continue
-            key = parse_conf_value(path.read_text(), "ANTHROPIC_ADMIN_KEY")
-        except OSError:
-            continue
-        if key:
-            return key
-    return None
-
-
-def anthropic_prices_file() -> Path:
-    override = os.environ.get("CODEXBAR_XFCE_PRICES_FILE", "").strip()
-    if override:
-        return Path(override).expanduser()
-    return Path.home() / "Sandbox" / "usage_dashboard" / "config" / "prices.json"
-
-
-def load_anthropic_prices() -> dict | None:
-    """The `claude` price table (USD per 1M tokens) or None when unavailable."""
-    try:
-        table = json.loads(anthropic_prices_file().read_text()).get("claude")
-    except (OSError, ValueError, AttributeError):
-        return None
-    return table if isinstance(table, dict) else None
-
-
-def anthropic_budget() -> float | None:
-    budget = env_float("CODEXBAR_XFCE_ANTHROPIC_BUDGET", None)
-    return budget if budget and budget > 0 else None
-
-
-def normalize_model(model) -> str:
-    """Strip a trailing -YYYYMMDD; a missing model is "unknown"."""
-    if not model or not isinstance(model, str):
-        return "unknown"
-    return _MODEL_DATE_SUFFIX_RE.sub("", model)
-
-
-def _tokens(value) -> int:
-    try:
-        return max(0, int(value or 0))
-    except (TypeError, ValueError):
-        return 0
-
-
-def usage_row_tokens(row: dict) -> dict:
-    """Token counts of one usage_report row; every field optional (missing -> 0)."""
-    cache = row.get("cache_creation")
-    cache = cache if isinstance(cache, dict) else {}
-    return {
-        "input":          _tokens(row.get("uncached_input_tokens")),
-        "output":         _tokens(row.get("output_tokens")),
-        "cache_read":     _tokens(row.get("cache_read_input_tokens")),
-        "cache_write_5m": _tokens(cache.get("ephemeral_5m_input_tokens")),
-        "cache_write_1h": _tokens(cache.get("ephemeral_1h_input_tokens")),
-    }
-
-
-def estimate_usd(tokens: dict, price: dict | None) -> float | None:
-    """List-price USD for a token dict; None when the model has no price."""
-    if not isinstance(price, dict):
-        return None
-    total = 0.0
-    for field, count in tokens.items():
-        total += count * (_money(price.get(field)) or 0.0) / 1_000_000
-    return total
-
-
-def sanitize_anthropic(cost_pages: list[dict], usage_pages: list[dict],
-                       prices: dict | None, now: float) -> dict:
-    """Whitelist what is cached from the cost/usage responses.
-
-    Keeps per-day totals, per-model sums and the estimate only: no key ids,
-    key names or raw bodies. prices None (no file) leaves today_est unknown.
-    """
-    dt = datetime.fromtimestamp(now, tz=timezone.utc)
-    today, month = dt.strftime("%Y-%m-%d"), dt.strftime("%Y-%m")
-
-    closed: dict[str, float] = {}
-    models_closed: dict[str, float] = {}
-    for page in cost_pages:
-        for bucket in page.get("data") or []:
-            date = str(bucket.get("starting_at") or "")[:10]
-            if not date.startswith(month) or date >= today:
-                continue
-            for row in bucket.get("results") or []:
-                usd = (_money(row.get("amount")) or 0.0) / 100   # decimal string, in cents
-                closed[date] = closed.get(date, 0.0) + usd
-                model = normalize_model(row["model"]) if row.get("model") else "other"
-                models_closed[model] = models_closed.get(model, 0.0) + usd
-
-    tokens_by_model: dict[str, dict] = {}
-    for page in usage_pages:
-        for bucket in page.get("data") or []:
-            date = str(bucket.get("starting_at") or "")[:10]
-            if date and date != today:
-                continue
-            for row in bucket.get("results") or []:
-                acc = tokens_by_model.setdefault(normalize_model(row.get("model")), dict.fromkeys(
-                    ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h"), 0))
-                for field, count in usage_row_tokens(row).items():
-                    acc[field] += count
-
-    today_models: dict[str, float] = {}
-    today_est: float | None = None
-    unpriced = False
-    if prices is not None:
-        today_est = 0.0
-        for model, tokens in tokens_by_model.items():
-            usd = estimate_usd(tokens, prices.get(model))
-            if usd is None:
-                unpriced = unpriced or sum(tokens.values()) > 0
-                continue
-            today_models[model] = usd
-            today_est += usd
-
-    return {
-        "month": month,
-        "today": today,
-        "closed": {d: round(v, 6) for d, v in closed.items()},
-        "models_closed": {m: round(v, 6) for m, v in models_closed.items()},
-        "today_models": {m: round(v, 6) for m, v in today_models.items()},
-        "today_est": None if today_est is None else round(today_est, 6),
-        "unpriced": unpriced,
-    }
-
-
-def anthropic_fetch_pages(url: str, headers: dict) -> list[dict]:
-    """GET url and follow has_more/next_page; returns every page body."""
-    pages: list[dict] = []
-    page_url = url
-    for _ in range(ANTHROPIC_MAX_PAGES):
-        body = http_json(page_url, headers=headers, timeout=10)
-        pages.append(body)
-        token = body.get("next_page") if body.get("has_more") else None
-        if not token:
-            break
-        page_url = f"{url}&page={urllib.parse.quote(str(token), safe='')}"
-    return pages
-
-
-def anthropic_collect(headers: dict, now: float) -> tuple[list[dict], list[dict]]:
-    """(cost pages, usage pages). Cost covers closed UTC days only, so it is
-    skipped on the 1st of the month (start == end); usage is today's bucket."""
-    dt = datetime.fromtimestamp(now, tz=timezone.utc)
-    today0 = dt.replace(hour=0, minute=0, second=0, microsecond=0)
-    month0 = today0.replace(day=1)
-    tomorrow0 = datetime.fromtimestamp(today0.timestamp() + 86400, tz=timezone.utc)
-    fmt = "%Y-%m-%dT%H:%M:%SZ"
-    base = f"{ANTHROPIC_API_BASE}/v1/organizations"
-
-    cost_pages: list[dict] = []
-    if month0 < today0:
-        cost_pages = anthropic_fetch_pages(
-            f"{base}/cost_report?starting_at={month0.strftime(fmt)}&ending_at={today0.strftime(fmt)}"
-            f"&group_by[]=description&limit={ANTHROPIC_PAGE_LIMIT}", headers)
-    usage_pages = anthropic_fetch_pages(
-        f"{base}/usage_report/messages?starting_at={today0.strftime(fmt)}&ending_at={tomorrow0.strftime(fmt)}"
-        f"&bucket_width=1d&group_by[]=model&limit={ANTHROPIC_PAGE_LIMIT}", headers)
-    return cost_pages, usage_pages
-
-
-def fetch_anthropic_usage() -> tuple[dict, int]:
-    """Return (sanitised_spend, stale_age_seconds)."""
-    api_key = load_anthropic_key()
-    if not api_key:
-        raise RuntimeError(
-            "Anthropic API not configured: set ANTHROPIC_ADMIN_KEY in "
-            f"{anthropic_conf_candidates()[-2]}")
-
-    cached = fresh_cache(ANTHROPIC_CACHE_FILE)
-    if cached is not None:
-        return cached, 0
-
-    state = load_backoff("anthropic_api")
-    if backoff_blocked(state, time.time()):
-        return serve_during_backoff(ANTHROPIC_CACHE_FILE, "Anthropic API", state)
-
-    ANTHROPIC_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with ANTHROPIC_LOCK_FILE.open("a+") as lf:
-        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
-        cached = fresh_cache(ANTHROPIC_CACHE_FILE)
-        if cached is not None:
-            return cached, 0
-
-        # A process that held the lock before us may have just started a backoff
-        state = load_backoff("anthropic_api")
-        if backoff_blocked(state, time.time()):
-            return serve_during_backoff(ANTHROPIC_CACHE_FILE, "Anthropic API", state)
-
-        headers = {
-            "x-api-key":         api_key,
-            "anthropic-version": ANTHROPIC_VERSION,
-            "User-Agent":        "codexbar-xfce-genmon/anthropic_api",
-        }
-        try:
-            now = time.time()
-            cost_pages, usage_pages = anthropic_collect(headers, now)
-            usage = sanitize_anthropic(cost_pages, usage_pages, load_anthropic_prices(), now)
-            atomic_write_json(ANTHROPIC_CACHE_FILE, usage)
-            clear_backoff("anthropic_api")
-            return usage, 0
-        except Exception as exc:
-            record_backoff("anthropic_api", exc)
-            status, _ = http_error_info(exc)
-            if status in (401, 403):
-                raise RuntimeError("Anthropic admin key rejected") from exc
-            result = stale_cache(ANTHROPIC_CACHE_FILE)
-            if result:
-                return result
-            if is_transient_error(exc):
-                raise RuntimeError("Anthropic API usage is waiting for network.") from exc
-            raise RuntimeError(f"Anthropic API request failed: {f'HTTP {status}' if status else type(exc).__name__}") from exc
-
-
-def fetch_anthropic_balance() -> dict | None:
-    """Prepaid balance from the usage dashboard (2 s timeout, cached CACHE_TTL); None when unknown."""
-    try:
-        cached = fresh_cache(ANTHROPIC_BALANCE_CACHE)
-    except (OSError, ValueError):
-        cached = None
-    if cached is not None:
-        return cached or None
-    try:
-        data = http_json(f"{DASHBOARD_URL}/api/api_spend?days=1", timeout=2)
-        bal = {"balance": data.get("balance"), "currency": data.get("balance_currency"),
-               "expires_at": data.get("balance_expires_at")}
-        if _money(bal["balance"]) is None:
-            bal = {}
-    except Exception:
-        bal = {}
-    try:
-        atomic_write_json(ANTHROPIC_BALANCE_CACHE, bal)   # {} caches "unknown" too: no 2 s wait every refresh
-    except OSError:
-        pass
-    return bal or None
-
-
-def parse_anthropic_api(raw: dict, now: float | None = None) -> dict:
-    """Normalise cached Anthropic spend into display fields (shared definitions:
-    closed days are real dollars, today_est is a list-price estimate)."""
-    now = time.time() if now is None else now
-    dt = datetime.fromtimestamp(now, tz=timezone.utc)
-    today, month = dt.strftime("%Y-%m-%d"), dt.strftime("%Y-%m")
-    yesterday_key = datetime.fromtimestamp(now - 86400, tz=timezone.utc).strftime("%Y-%m-%d")
-    month_start = dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-
-    # A stale cache from an earlier month/day must not leak into this one
-    same_month = raw.get("month") == month
-    closed = {}
-    for date, usd in (raw.get("closed") or {}).items():
-        usd = _money(usd)
-        if usd is not None and str(date).startswith(month) and str(date) < today:
-            closed[str(date)] = usd
-    today_current = raw.get("today") == today
-    today_est = _money(raw.get("today_est")) if today_current else None
-    est = (today_est or 0.0) > 0
-
-    yesterday = closed.get(yesterday_key, 0.0)
-    mtd = sum(closed.values()) + (today_est or 0.0)
-    elapsed_days = (now - month_start.timestamp()) / 86400
-    projected = (mtd / elapsed_days * calendar.monthrange(dt.year, dt.month)[1]
-                 if elapsed_days >= 1 else None)
-    budget = anthropic_budget()
-    budget_pct = mtd / budget * 100 if budget else None
-
-    bal = raw.get("balance") if isinstance(raw.get("balance"), dict) else {}
-    balance = _money(bal.get("balance"))
-    expires_at = bal.get("expires_at") if isinstance(bal.get("expires_at"), (int, float)) else None
-    days_to_expiry = (expires_at - now) / 86400 if balance is not None and expires_at else None
-    expiring = bool(balance and balance > 0 and days_to_expiry is not None
-                    and days_to_expiry <= ANTHROPIC_EXPIRY_WARN_DAYS)
-
-    by_model: dict[str, float] = {}
-    for model, usd in ((raw.get("models_closed") or {}) if same_month else {}).items():
-        by_model[model] = by_model.get(model, 0.0) + (_money(usd) or 0.0)
-    today_models = (raw.get("today_models") or {}) if today_current else {}
-    for model, usd in today_models.items():
-        by_model[model] = by_model.get(model, 0.0) + (_money(usd) or 0.0)
-    top_models = [
-        {"model": m, "usd": usd, "est": (_money(today_models.get(m)) or 0.0) > 0}
-        for m, usd in sorted(by_model.items(), key=lambda kv: -kv[1]) if usd > 0
-    ][:3]
-
-    return {
-        "today_est":    today_est,
-        "est":          est,
-        "yesterday":    yesterday,
-        "mtd":          mtd,
-        "projected":    projected,
-        "budget":       budget,
-        "budget_pct":   budget_pct,
-        "unpriced":     bool(raw.get("unpriced")),
-        "top_models":   top_models,
-        "reset_at":     _next_utc_reset("monthly", now),
-        "max_used":     min(100, int(budget_pct)) if budget_pct is not None else 0,
-        "balance":      balance,
-        "expires_at":   int(expires_at) if expires_at else None,
-        "days_to_expiry": days_to_expiry,
-        "expiring":     expiring,
-        "status_class": worst_class(
-            status_class_for_pct(int(budget_pct)) if budget_pct is not None else "low",
-            anthropic_balance_class(balance, days_to_expiry)),
-    }
-
-
-def anthropic_spend_text(f: dict) -> str:
-    bal = f.get("balance")
-    if bal is not None:
-        return (f"${bal:.0f}" if bal >= 100 else money_text(bal)) + " left"
-    return ("~" if f["est"] else "") + money_text(f["mtd"])
-
-
-def anthropic_text_for_mode(mode: str, f: dict) -> str:
-    if mode == "anthropic_api:spend":
-        return f"[API] {anthropic_spend_text(f)}"
-    raise ValueError(f"unknown anthropic_api mode '{mode}'")
-
-
-def anthropic_detail_rows(f: dict) -> list[tuple[str, int | None, str]]:
-    """(label, bar_pct or None, text) rows shared by tooltip and popup."""
-    tilde = "~" if f["est"] else ""
-    today = "?" if f["today_est"] is None else tilde + money_text(f["today_est"])
-    if f["unpriced"]:
-        today += " · unpriced model"
-    projected = "-" if f["projected"] is None else tilde + money_text(f["projected"])
-    rows: list[tuple[str, int | None, str]] = []
-    if f.get("balance") is not None:
-        rows.append(("Left", None, money_text(f["balance"])))
-        if f.get("expires_at"):
-            day = datetime.fromtimestamp(f["expires_at"], tz=timezone.utc).strftime("%b %-d")
-            rows.append(("Expires", None, f"{day} · {max(0, int(f['days_to_expiry']))} d"))
-    rows += [
-        ("Today (est)", None, today),
-        ("Yesterday",   None, money_text(f["yesterday"])),
-        ("Month",       None, tilde + money_text(f["mtd"])),
-        ("Projected",   None, projected),
-    ]
-    if f["budget"] is not None:
-        budget = f"{f['budget']:.0f}" if f["budget"] == int(f["budget"]) else f"{f['budget']:.2f}"
-        rows.append(("Budget", f["max_used"],
-                     f"{tilde}{money_text(f['mtd'])} / ${budget} · {round(f['budget_pct'])}%"))
-    for i, m in enumerate(f["top_models"]):
-        rows.append(("Top models" if i == 0 else "", None,
-                     f"{m['model']} {'~' if m['est'] else ''}{money_text(m['usd'])}"))
-    return rows
-
-
-def anthropic_tooltip_lines(f: dict, color: str) -> list[str]:
-    lines = []
-    for label, pct, text in anthropic_detail_rows(f):
-        if pct is None:
-            lines.append(tooltip_line(label, text, color))
-        else:
-            lines.append(tooltip_bar_line(label, pct, text, color))
-    return lines
 
 
 # ===========================================================================
@@ -2358,8 +1919,7 @@ def claude_tooltip_lines(f: dict, color: str) -> list[str]:
 # ===========================================================================
 
 
-def combined_text(cx: dict | None, cl: dict | None, cp: dict | None = None, orr: dict | None = None,
-                  api: dict | None = None) -> str:
+def combined_text(cx: dict | None, cl: dict | None, cp: dict | None = None, orr: dict | None = None) -> str:
     parts = []
     resets: list[int] = []
     if cx is not None:
@@ -2380,8 +1940,6 @@ def combined_text(cx: dict | None, cl: dict | None, cp: dict | None = None, orr:
             resets.append(cp["reset_at"])
     if orr is not None:
         parts.append(f"OR {openrouter_balance_text(orr)}")
-    if api is not None:
-        parts.append(f"API {anthropic_spend_text(api)}")
     if not parts:
         return "N/A"
     text = " · ".join(parts)
@@ -2425,7 +1983,6 @@ def gauge_balance_text(balance: float | None, runway_days: float | None = None) 
 def gauge_segments(
     cx: dict | None, cl: dict | None, cp: dict | None, orr: dict | None,
     errors: dict | None = None, activity: dict | None = None, now: float | None = None,
-    api: dict | None = None,
 ) -> list[dict]:
     """One {label, windows, text, cls, error, idle} segment per active source.
 
@@ -2447,12 +2004,12 @@ def gauge_segments(
         return active_at > 0 and now - active_at < ACTIVE_HOURS * 3600
 
     def add(label: str, windows: list[tuple[str, int]], text: str | None = None,
-            cls: str | None = None, busy: bool = False, legend: str | None = None) -> None:
+            cls: str | None = None, busy: bool = False) -> None:
         if cls is None:
             cls = status_class_for_pct(max((p for _, p in windows), default=0))
         busy = busy or recently_active(label) or any(p >= SHOW_AT_PCT for _, p in windows)
         segs.append({"label": label, "windows": windows, "text": text,
-                     "cls": cls, "error": False, "idle": not busy, "legend": legend})
+                     "cls": cls, "error": False, "idle": not busy})
 
     if cl is not None:
         add("CL", [("5h", cl["fh_used"]), ("7d", cl["sd_used"])]
@@ -2480,13 +2037,6 @@ def gauge_segments(
         add("OR", [], gauge_balance_text(bal, orr.get("runway_days")), orr["status_class"], busy)
     elif errors.get("OR"):
         segs.append({"label": "OR", "error": True})
-    if api is not None:
-        busy = (api["est"] or api["yesterday"] > 0 or api.get("expiring")
-                or (api["budget_pct"] is not None and api["budget_pct"] >= SHOW_AT_PCT))
-        add("API", [], anthropic_spend_text(api), api["status_class"], busy,
-            "API credit" if api.get("balance") is not None else "API month")
-    elif errors.get("API"):
-        segs.append({"label": "API", "error": True})
     return segs
 
 
@@ -2520,7 +2070,7 @@ def gauge_text(segments: list[dict], hide_idle: bool = True) -> tuple[str, str, 
         if s["windows"]:
             legend.append(" ".join([s["label"]] + [n for n, _ in s["windows"]]))
         else:
-            legend.append(s.get("legend") or f"{s['label']} balance")
+            legend.append(f"{s['label']} balance")
     return "  ".join(markup), "  ".join(plain), " · ".join(["bars = % used"] + legend + hidden_note)
 
 
@@ -2532,8 +2082,7 @@ ACTIVITY_FILE = BACKOFF_DIR / "activity.json"
 ACTIVITY_LOCK_FILE = BACKOFF_DIR / ".activity.lock"
 
 
-def activity_sigs(cx: dict | None, cl: dict | None, cp: dict | None, orr: dict | None,
-                  api: dict | None = None) -> dict:
+def activity_sigs(cx: dict | None, cl: dict | None, cp: dict | None, orr: dict | None) -> dict:
     """Per-source {window: used value}; any increase between runs is activity."""
     sigs: dict = {}
     if cl is not None:
@@ -2551,8 +2100,6 @@ def activity_sigs(cx: dict | None, cl: dict | None, cp: dict | None, orr: dict |
         sigs["CP"] = {"used": cp.get("used", cp.get("pct_used", 0))}
     if orr is not None and orr.get("spent") is not None:
         sigs["OR"] = {"usage": orr["spent"]}
-    if api is not None:
-        sigs["API"] = {"spend": api["mtd"]}
     return sigs
 
 
@@ -2633,8 +2180,7 @@ def alert_thresholds() -> list[int]:
     return sorted(out)
 
 
-def alert_windows(cx: dict | None, cl: dict | None, cp: dict | None, orr: dict | None = None,
-                  api: dict | None = None) -> list[dict]:
+def alert_windows(cx: dict | None, cl: dict | None, cp: dict | None, orr: dict | None = None) -> list[dict]:
     """Flatten parsed sources into {provider, window, used, reset_at, reset} rows."""
     rows: list[dict] = []
 
@@ -2678,29 +2224,6 @@ def alert_windows(cx: dict | None, cl: dict | None, cp: dict | None, orr: dict |
                 "title": "OpenRouter balance low",
                 "body": f"OpenRouter balance ${bal:.2f} (below ${floor:.2f})",
                 "urgency": "critical" if bal < OPENROUTER_CRIT_BALANCE else "normal",
-            })
-    if api is not None and api["budget_pct"] is not None:
-        add("Anthropic API", "budget", int(api["budget_pct"]), api["reset_at"], countdown(api["reset_at"]))
-    if api is not None and api.get("balance") is not None:
-        bal = api["balance"]
-        if api.get("expiring"):
-            day = datetime.fromtimestamp(api["expires_at"], tz=timezone.utc).strftime("%b %-d")
-            rows.append({
-                "provider": "Anthropic API", "window": "credit-expiry", "used": 100,
-                "reset_at": api["expires_at"],                       # once per expiry date
-                "reset": "", "thresholds": [100],
-                "title": "Anthropic API credit expiring",
-                "body": f"Anthropic API credit {money_text(bal)} expires {day}",
-                "urgency": "normal",
-            })
-        if bal < ANTHROPIC_MIN_BALANCE:
-            rows.append({
-                "provider": "Anthropic API", "window": "balance", "used": 100,
-                "reset_at": _next_utc_reset("daily", time.time()),   # once per day
-                "reset": "", "thresholds": [100],
-                "title": "Anthropic API credit low",
-                "body": f"Anthropic API credit {money_text(bal)} (below {money_text(ANTHROPIC_MIN_BALANCE)})",
-                "urgency": "critical" if bal < 1 else "normal",
             })
     return rows
 
@@ -2809,8 +2332,6 @@ def format_message(
     backoffs: dict | None = None,
     openrouter_usage: dict | None = None,
     openrouter_stale: int = 0,
-    anthropic_usage: dict | None = None,
-    anthropic_stale: int = 0,
     error_rows: list[tuple[str, str]] | None = None,
 ) -> tuple[str, str, str, str, str, str]:
     """
@@ -2827,7 +2348,6 @@ def format_message(
     cl = parse_claude(claude_usage) if claude_usage else None
     cp = parse_copilot(copilot_usage) if copilot_usage else None
     orr = parse_openrouter(openrouter_usage) if openrouter_usage else None
-    api = parse_anthropic_api(anthropic_usage) if anthropic_usage else None
 
     # Determine worst-case status colour across all active sources
     max_used = max(
@@ -2835,8 +2355,7 @@ def format_message(
         (cl["max_used"] if cl else 0),
         (cp["max_used"] if cp else 0),
     )
-    status_class = worst_class(status_class_for_pct(max_used), orr["status_class"] if orr else "low",
-                               api["status_class"] if api else "low")
+    status_class = worst_class(status_class_for_pct(max_used), orr["status_class"] if orr else "low")
     color = COLOR_MAP[status_class]
 
     # ------------------------------------------------------------------
@@ -2846,10 +2365,9 @@ def format_message(
     is_claude_mode  = resolved_mode.startswith("claude:")
     is_copilot_mode = resolved_mode.startswith("copilot:")
     is_openrouter_mode = resolved_mode.startswith("openrouter:")
-    is_anthropic_mode = resolved_mode.startswith("anthropic_api:")
 
     if resolved_mode == "combined":
-        text = combined_text(cx, cl, cp, orr, api)
+        text = combined_text(cx, cl, cp, orr)
     elif is_codex_mode:
         if cx is None:
             text = "[CX] N/A"
@@ -2870,11 +2388,6 @@ def format_message(
             text = "[OR] N/A"
         else:
             text = openrouter_text_for_mode(resolved_mode, orr)
-    elif is_anthropic_mode:
-        if api is None:
-            text = "[API] N/A"
-        else:
-            text = anthropic_text_for_mode(resolved_mode, api)
     else:
         # Legacy bare modes (e.g. someone still passes "remaining") — map to codex
         legacy_map = {
@@ -2899,9 +2412,8 @@ def format_message(
         or (claude_stale > 0 and is_claude_mode)
         or (copilot_stale > 0 and is_copilot_mode)
         or (openrouter_stale > 0 and is_openrouter_mode)
-        or (anthropic_stale > 0 and is_anthropic_mode)
         or (resolved_mode == "combined" and (codex_stale > 0 or claude_stale > 0 or copilot_stale > 0
-                                             or openrouter_stale > 0 or anthropic_stale > 0))
+                                             or openrouter_stale > 0))
     )
     if any_stale:
         text = text + " ~"
@@ -2947,15 +2459,6 @@ def format_message(
         if openrouter_stale > 0:
             tooltip_parts.append(tooltip_line("OpenRouter Data Age", data_age_text(openrouter_stale, backoffs.get("openrouter"), now), COLOR_MAP["high"]))
 
-    if api is not None:
-        api_color = COLOR_MAP[api["status_class"]]
-        if tooltip_parts:
-            tooltip_parts.append("")   # blank separator line
-        tooltip_parts.append(tooltip_header("Anthropic API"))
-        tooltip_parts += anthropic_tooltip_lines(api, api_color)
-        if anthropic_stale > 0:
-            tooltip_parts.append(tooltip_line("API Data Age", data_age_text(anthropic_stale, backoffs.get("anthropic_api"), now), COLOR_MAP["high"]))
-
     for label, message in error_rows or []:
         tooltip_parts.append(tooltip_line(label, message, COLOR_MAP["critical"]))
 
@@ -2975,8 +2478,6 @@ def format_message(
         title_parts.append("Copilot")
     if orr is not None:
         title_parts.append("OpenRouter")
-    if api is not None:
-        title_parts.append("Anthropic API")
     title = " + ".join(title_parts) if title_parts else "Usage"
 
     return text, "\n".join(tooltip_parts), icon, color, resolved_mode, title
@@ -3003,10 +2504,6 @@ def main() -> None:
     openrouter_usage_data: dict | None = None
     openrouter_stale: int = 0
     openrouter_error: str | None = None
-
-    anthropic_usage_data: dict | None = None
-    anthropic_stale: int = 0
-    anthropic_error: str | None = None
 
     if SHOW_CODEX:
         try:
@@ -3041,21 +2538,12 @@ def main() -> None:
         except Exception as exc:
             openrouter_error = str(exc)
 
-    if SHOW_ANTHROPIC_API:
-        try:
-            anthropic_usage_data, anthropic_stale = fetch_anthropic_usage()
-        except Exception as exc:
-            anthropic_error = str(exc)
-        if anthropic_usage_data is not None:
-            anthropic_usage_data = {**anthropic_usage_data, "balance": fetch_anthropic_balance()}
-
-    _cx = _cl = _cp = _or = _api = None
+    _cx = _cl = _cp = _or = None
     try:
         _cx = parse_codex(codex_usage_data) if codex_usage_data else None
         _cl = parse_claude(claude_usage_data) if claude_usage_data else None
         _cp = parse_copilot(copilot_usage_data) if copilot_usage_data else None
         _or = parse_openrouter(openrouter_usage_data) if openrouter_usage_data else None
-        _api = parse_anthropic_api(anthropic_usage_data) if anthropic_usage_data else None
     except Exception:
         pass
 
@@ -3068,9 +2556,8 @@ def main() -> None:
                 "CL": claude_usage_data is not None and claude_stale == 0,
                 "CP": copilot_usage_data is not None and copilot_stale == 0,
                 "OR": openrouter_usage_data is not None and openrouter_stale == 0,
-                "API": anthropic_usage_data is not None and anthropic_stale == 0,
             }
-            activity = update_activity(activity_sigs(_cx, _cl, _cp, _or, _api), fresh)
+            activity = update_activity(activity_sigs(_cx, _cl, _cp, _or), fresh)
         else:
             activity = read_activity()
     except Exception:
@@ -3082,15 +2569,13 @@ def main() -> None:
             ("Claude Error", claude_error),
             ("Copilot Error", copilot_error),
             ("OpenRouter Error", openrouter_error),
-            ("Anthropic API Error", anthropic_error),
         ) if err]
         text, tooltip, icon, color, resolved_mode_for_click, title = format_message(
             codex_usage_data, codex_plan, codex_stale,
             claude_usage_data, claude_stale,
             copilot_usage_data, copilot_stale,
-            {p: load_backoff(p) for p in ("codex", "claude", "copilot", "openrouter", "anthropic_api")},
+            {p: load_backoff(p) for p in ("codex", "claude", "copilot", "openrouter")},
             openrouter_usage_data, openrouter_stale,
-            anthropic_usage_data, anthropic_stale,
             error_rows=error_rows,
         )
         # Error rows are already in the tooltip; flag failed sources in the panel text
@@ -3112,12 +2597,6 @@ def main() -> None:
                     text = text.replace("[OR]", "[OR!]")
                 elif resolved_mode_for_click == "combined":
                     text = "OR!" if text == "N/A" else f"{text} · OR!"
-        if anthropic_error:
-            if anthropic_usage_data is None:
-                if "[API]" in text:
-                    text = text.replace("[API]", "[API!]")
-                elif resolved_mode_for_click == "combined":
-                    text = "API!" if text == "N/A" else f"{text} · API!"
         txt_markup = pango(text, color)
         if resolved_mode_for_click == "combined" and PANEL_STYLE == "gauge":
             errors = {
@@ -3125,12 +2604,10 @@ def main() -> None:
                 "CL": bool(claude_error) and claude_usage_data is None,
                 "CP": bool(copilot_error) and copilot_usage_data is None,
                 "OR": bool(openrouter_error) and openrouter_usage_data is None,
-                "API": bool(anthropic_error) and anthropic_usage_data is None,
             }
             txt_markup, text, legend = gauge_text(
-                gauge_segments(_cx, _cl, _cp, _or, errors, activity, api=_api), HIDE_IDLE)
-            if (codex_stale > 0 or claude_stale > 0 or copilot_stale > 0 or openrouter_stale > 0
-                    or anthropic_stale > 0):
+                gauge_segments(_cx, _cl, _cp, _or, errors, activity), HIDE_IDLE)
+            if codex_stale > 0 or claude_stale > 0 or copilot_stale > 0 or openrouter_stale > 0:
                 txt_markup += pango(" ~", COLOR_MAP["high"])
                 text += " ~"
             tooltip = f"<span alpha=\"60%\">{saxutils.escape(legend)}</span>\n{tooltip}"
@@ -3146,11 +2623,11 @@ def main() -> None:
         txt_markup = pango(text, color)
 
     if ACTION == "popup":
-        show_popup(title, build_popup_body(_cx, _cl, _cp, _or, _api), sys.stdout.isatty())
+        show_popup(title, build_popup_body(_cx, _cl, _cp, _or), sys.stdout.isatty())
         raise SystemExit(0)
 
     if ACTION == "panel":
-        run_alerts(alert_windows(_cx, _cl, _cp, _or, _api))
+        run_alerts(alert_windows(_cx, _cl, _cp, _or))
 
     if SHOW_ICON:
         print(f"<icon>{saxutils.escape(icon)}</icon>")
