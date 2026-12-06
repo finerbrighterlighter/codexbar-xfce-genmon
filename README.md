@@ -1,4 +1,20 @@
-# codexbar-xfce-genmon
+<p align="center">
+  <img src="assets/duck-usage-meter.svg" width="160" alt="The duck mascot with wide eyes beside a panel of rising green, yellow and orange bars">
+</p>
+
+<h1 align="center">codexbar-xfce-genmon</h1>
+
+<p align="center">AI usage limits in the XFCE panel: Codex, Claude, Copilot and OpenRouter.</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/python-3%20stdlib%20only-3776AB?logo=python&logoColor=white" alt="Python 3, standard library only">
+  <img src="https://img.shields.io/badge/bash-entrypoint-4EAA25?logo=gnubash&logoColor=white" alt="Bash entrypoint">
+  <a href="https://docs.xfce.org/panel-plugins/xfce4-genmon-plugin/start"><img src="https://img.shields.io/badge/xfce-genmon%20plugin-2284F2?logo=xfce&logoColor=white" alt="XFCE Generic Monitor plugin"></a>
+  <img src="https://img.shields.io/badge/sources-Codex%20%C2%B7%20Claude%20%C2%B7%20Copilot%20%C2%B7%20OpenRouter-00205b" alt="Sources: Codex, Claude, Copilot, OpenRouter">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-00205b" alt="Licence: MIT"></a>
+  <a href="https://github.com/finerbrighterlighter/codexbar-xfce-genmon/commits"><img src="https://img.shields.io/github/last-commit/finerbrighterlighter/codexbar-xfce-genmon" alt="Last commit"></a>
+</p>
+
 
 XFCE Generic Monitor (genmon) plugin script that shows AI usage limits in the panel. It needs only Python 3 (stdlib) and Bash.
 
@@ -21,6 +37,7 @@ XFCE Generic Monitor (genmon) plugin script that shows AI usage limits in the pa
 | `codexbar_xfce_genmon.py` | Fetch, cache, backoff, formatting, alerts |
 | `copilot.conf.example` | Template for `copilot.conf` |
 | `openrouter.conf.example` | Template for `openrouter.conf` |
+| `assets/duck-usage-meter.svg` | README header image |
 
 `copilot.conf` and `openrouter.conf` hold secrets and are git-ignored.
 
@@ -222,3 +239,9 @@ All state lives in `~/.cache/codexbar-xfce-genmon/`:
 | Anything else | Run it in a terminal to see the error: `./codexbar-xfce-genmon combined --no-icon` |
 
 To force a refresh, delete the relevant `*_usage.json` and `*_backoff.json` files from `~/.cache/codexbar-xfce-genmon/`.
+
+## Credits
+
+| Work | Licence |
+|---|---|
+| Duck mascot (`assets/duck-usage-meter.svg`), from the [duck-mascot](https://github.com/finerbrighterlighter/duck-mascot) kit | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
